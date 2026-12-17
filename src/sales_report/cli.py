@@ -9,6 +9,7 @@ import sys
 import traceback
 from pathlib import Path
 
+from .chatbot_export import write_chatbot_workbook
 from .analysis import build_analysis
 from .config import DEFAULT_CONFIG, load_config
 from .input_loader import discover_inputs, discover_official, load_cumulative_datasets, load_recipient_datasets
@@ -145,6 +146,9 @@ def run(args) -> tuple[Path, Path]:
     markdown_path = run_dir / f"{target_period}_보고용_초안.md"
     write_analysis_workbook(workbook_path, analysis, official, config)
     markdown_path.write_text(build_markdown(analysis, official, config), encoding="utf-8-sig")
+    chatbot_path = write_chatbot_workbook(
+        run_dir / f"{target_period}_인수처_챗봇데이터.xlsx", recipient_datasets, target_period, config
+    )
     completed_official_path = write_completed_official_report(
         input_dir, run_dir, official.year, official.month
     )
@@ -163,8 +167,10 @@ def run(args) -> tuple[Path, Path]:
         )
     logging.info("OUTPUT workbook=%s markdown=%s", workbook_path, markdown_path)
     logging.info("OUTPUT completed_official_report=%s", completed_official_path)
+    logging.info("OUTPUT chatbot_data=%s", chatbot_path)
     print(f"[6/6] 완료: {workbook_path}")
     print(f"[6/6] 기존 양식 완성본: {completed_official_path}")
+    print(f"[6/6] 챗봇용 인수처 데이터: {chatbot_path}")
     if analysis["model_status"] == "WARN":
         print("주의: 공식표와 누계파일 계산값에 차이가 있어 검산 시트에 WARN을 표시했습니다.")
     return workbook_path, markdown_path

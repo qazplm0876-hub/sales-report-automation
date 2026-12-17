@@ -440,3 +440,40 @@ class NarrativeLinkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChatbotExportTests(unittest.TestCase):
+    def test_chatbot_workbook_lists_every_recipient_with_monthly_and_ytd_changes(self):
+        from sales_report.chatbot_export import write_chatbot_workbook
+        from sales_report.models import RecipientDataset
+        from openpyxl import load_workbook
+
+        config = load_config(ROOT / "config" / "analysis_rules.yaml")
+        config["report_order"] = ["stainless_domestic"]
+
+        def row(period, name, amount, weight):
+            return {
+                "period": period, "year": int(period[:4]), "month": int(period[4:]),
+                "amount": amount, "weight": weight, "primary": "스텐선재", "secondary": "SS GENERAL",
+                "recipient_key": name, "recipient_name": name,
+            }
+
+        rows = [
+            row("202506", "A사", 10, 1), row("202605", "A사", 30, 3), row("202606", "A사", 5, 1),
+            row("202605", "B사", 7, 1), row("202606", "C사", 4, 1),
+        ]
+        datasets = {"stainless_domestic": RecipientDataset("stainless_domestic", "스텐 내수", rows, [])}
+        with TemporaryDirectory() as temp:
+            path = write_chatbot_workbook(Path(temp) / "chat.xlsx", datasets, "202606", config)
+            wb = load_workbook(path, read_only=True)
+            changes = list(wb["인수처증감"].iter_rows(values_only=True))
+            header, body = changes[0], {r[4]: dict(zip(changes[0], r)) for r in changes[1:]}
+            self.assertEqual(set(body), {"A사", "B사", "C사"})
+            self.assertEqual(body["A사"]["전월대비증감"], -25)
+            self.assertEqual(body["A사"]["누계증감"], 25)
+            self.assertEqual(body["B사"]["전월대비상태"], "당월 미출고")
+            self.assertEqual(body["C사"]["누계상태"], "전년 실적 없음(신규)")
+            trend_header = next(wb["인수처월별"].iter_rows(values_only=True))
+            self.assertEqual(trend_header[4], "2025-01")
+            self.assertEqual(trend_header[-1], "2026-06")
+            self.assertNotIn("2025-12", trend_header)
