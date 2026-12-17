@@ -254,6 +254,24 @@ def discover_inputs(input_dir: Path, official_path: Path, target_year: int, conf
     return InputManifest(official_path, cumulative, recipients, ignored, notes)
 
 
+# 챗봇 출고상세용 보조 열. 파일에 없는 열은 빈 값으로 둔다.
+RECIPIENT_DETAIL_FIELDS = (
+    "담당자명", "담당자 세부", "도착국가", "도착항명", "품명", "규격", "수량", "수량단위",
+    "선명/HULL NO./프로젝트명", "출고기본비고", "거래처", "출고일자",
+)
+
+
+def _detail_values(raw, index: dict[str, int]) -> tuple:
+    values = []
+    for name in RECIPIENT_DETAIL_FIELDS:
+        value = _cell(raw, index, name)
+        if name == "수량":
+            values.append(number(value))
+        else:
+            values.append(_intern(text(value).strip()))
+    return tuple(values)
+
+
 def _cell(row, index: dict[str, int], name: str):
     column = index.get(name)
     return row[column] if column is not None and column < len(row) else None
@@ -478,6 +496,7 @@ def load_recipient_datasets(
                             "secondary": secondary,
                             "recipient_key": _intern(_recipient_name_key(recipient_name)),
                             "recipient_name": _intern(recipient_name),
+                            "detail": _detail_values(raw, index) if year == target_year else None,
                         }
                     )
                     raw_amounts.append(raw_amount)

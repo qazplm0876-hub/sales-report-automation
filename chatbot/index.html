@@ -82,6 +82,7 @@ form .btn{min-height:48px}
 {
 const $ = id => document.getElementById(id);
 const CHIPS = [
+  "이번 달 수출 담당자별로 실적 어떻게 돼?",
   "전월 대비 가장 많이 빠진 거래처는 어디야?",
   "누계 기준으로 매출이 줄어든 부문과 주요 거래처 알려줘",
   "이번 달 새로 출고된 거래처 있어?",
@@ -133,7 +134,8 @@ function parse(buf) {
   const trendRaw = json("인수처월별");
   const months = Object.keys(trendRaw[0] || {}).filter(k => /^\d{4}-\d{2}$/.test(k));
   const trend = new Map(trendRaw.map(r => [[r["부문"], r["품목"], r["세부품목"], r["인수처"]].join("|"), months.map(k => +r[k] || 0)]));
-  return { month, info, totals: json("부문합계"), rows: json("인수처증감"), trend, months };
+  const detail = wb.Sheets["출고상세"] ? json("출고상세") : [];
+  return { month, info, totals: json("부문합계"), rows: json("인수처증감"), trend, months, detail };
 }
 
 const label = m => `${m.slice(0, 4)}년 ${+m.slice(4)}월`;
@@ -156,7 +158,7 @@ async function loadMonth(k) {
 function setStatus(t) { $("status").textContent = t; }
 function setReady() {
   const segs = data.totals.map(t => t["부문"]).join(" · ");
-  setStatus(`${label(data.month)} 기준 · ${segs} · 인수처 ${data.rows.length.toLocaleString()}건`);
+  setStatus(`${label(data.month)} 기준 · ${segs} · 인수처 ${data.rows.length.toLocaleString()}건` + (data.detail.length ? ` · 출고상세 ${data.detail.length.toLocaleString()}건` : " · 출고상세 없음(프로그램 업데이트 필요)"));
   resetChat();
 }
 
@@ -271,6 +273,50 @@ const TOOLS = [
         return { 거래처: n, 부문별: byseg };
       });
     }
+  },
+  {
+    name: "shipment_details",
+    description: "당해 1월~기준월 출고상세 조회. 담당자명·담당자세부(팀), 도착국가·도착항, 품명·규격, 선명/프로젝트, 비고까지 있음. 금액은 내수 천원·수출 달러, 중량 kg, 단가는 천원/kg·달러/kg. name(인수처·거래처 일부), segment, periods(YYYYMM을 쉼표로, 예 '202609,202610'), item(품목·세부품목·품명·규격 일부), owner(담당자 일부), country(도착국가·도착항 일부)로 거르고, group_by를 주면 그 기준 합계를, 없으면 금액 큰 출고 행을 돌려줌. 전년 출고상세는 없음.",
+    inputSchema: { type: "object", properties: {
+      name: { type: "string" }, segment: { type: "string" }, periods: { type: "string" },
+      item: { type: "string" }, owner: { type: "string" }, country: { type: "string" },
+      group_by: { type: "string", enum: ["월", "인수처", "담당자", "도착지", "품명", "규격", "프로젝트"] },
+      limit: { type: "integer" } } },
+    execute: ({ name, segment, periods, item, owner, country, group_by, limit }) => {
+      if (!data.detail.length) return { 결과: "출고상세 시트가 없는 파일이에요. 프로그램을 업데이트한 뒤 다시 만든 파일이 필요해요." };
+      const norm = v => String(v ?? "").replace(/\s|\(주\)|㈜|주식회사/g, "").toUpperCase();
+      let rows = data.detail;
+      if (segment) { const segs = new Set(segRows(segment).map(r => r["부문"])); rows = rows.filter(r => segs.has(r["부문"])); }
+      if (name) { const q = norm(name); rows = rows.filter(r => norm(r["인수처"]).includes(q) || norm(r["거래처"]).includes(q)); }
+      if (periods) { const ps = new Set(String(periods).split(/[,\s]+/).filter(Boolean)); rows = rows.filter(r => ps.has(String(r["출고요청년월"]))); }
+      if (item) { const q = norm(item); rows = rows.filter(r => norm(`${r["품목"]}${r["세부품목"]}${r["품명"]}${r["규격"]}`).includes(q)); }
+      if (owner) { const q = norm(owner); rows = rows.filter(r => norm(`${r["담당자명"]}${r["담당자세부"]}`).includes(q)); }
+      if (country) { const q = norm(country); rows = rows.filter(r => norm(`${r["도착국가"]}${r["도착항"]}`).includes(q)); }
+      if (!rows.length) return { 결과: "조건에 맞는 출고가 없음" };
+      const max = Math.min(limit || 12, 30);
+      if (group_by) {
+        const keyOf = {
+          "월": r => r["출고요청년월"], "인수처": r => r["인수처"], "담당자": r => `${r["담당자명"]}/${r["담당자세부"]}`,
+          "도착지": r => `${r["도착국가"]} ${r["도착항"]}`.trim(), "품명": r => `${r["품명"]}`, "규격": r => `${r["품명"]} ${r["규격"]}`,
+          "프로젝트": r => r["선명/프로젝트"] || "(없음)"
+        }[group_by];
+        const g = new Map();
+        for (const r of rows) {
+          const k = r["부문"] + "|" + keyOf(r);
+          const x = g.get(k) || { 부문: r["부문"], 기준: keyOf(r), 금액: 0, 중량_kg: 0, 출고건수: 0, 금액단위: r["금액단위"], 단가단위: r["단가단위"] };
+          x.금액 += +r["금액"] || 0; x.중량_kg += +r["중량(kg)"] || 0; x.출고건수 += +r["출고건수"] || 0;
+          g.set(k, x);
+        }
+        return [...g.values()].map(x => ({ ...x, 금액: r1(x.금액), 중량_kg: r1(x.중량_kg), 단가: price(x.금액, x.중량_kg) }))
+          .sort((a, b) => Math.abs(b.금액) - Math.abs(a.금액)).slice(0, max);
+      }
+      return [...rows].sort((a, b) => Math.abs(b["금액"]) - Math.abs(a["금액"])).slice(0, max).map(r => ({
+        부문: r["부문"], 월: r["출고요청년월"], 인수처: r["인수처"], 담당자: `${r["담당자명"]}/${r["담당자세부"]}`,
+        도착지: `${r["도착국가"]} ${r["도착항"]}`.trim(), 품명: r["품명"], 규격: r["규격"], 프로젝트: r["선명/프로젝트"] || undefined,
+        수량: `${r["수량"]} ${r["수량단위"] || ""}`.trim(), 중량_kg: r["중량(kg)"], 금액: r["금액"], 금액단위: r["금액단위"],
+        단가: r["단가"], 단가단위: r["단가단위"], 비고: r["비고"] || undefined
+      }));
+    }
   }
 ];
 
@@ -286,7 +332,9 @@ function system() {
     "4. 물량 때문인지 단가 때문인지는 중량과 단가 변화로 짧게 구분해.",
     "5. 일회성 수주·가격 인상 같은 사업상 원인은 단정하지 말고 '~로 보여요'처럼 말해.",
     "6. 수출(천달러)과 내수(백만원) 금액은 서로 더하거나 크기를 비교하지 마. 자료에 없으면 '자료에 없어요'라고 짧게 답해. 부문을 특정하지 않은 질문은 전 부문을 보고 답해.",
-    "7. 이 수치는 인수처 파일 기준이라 공식 실적과 다를 수 있다는 점은 물어볼 때만 말해."
+    "7. 담당자·도착지·품명·규격·프로젝트를 물으면 shipment_details를 써. 출고상세는 당해 1월~기준월만 있고 금액 단위가 내수 천원·수출 달러로 다른 시트와 다르니 단위를 꼭 붙여.",
+    "8. 단가가 높거나 낮은 이유를 물으면 shipment_details로 품명·규격별 단가와 중량을 확인해 어떤 품목이 평균을 움직였는지 말해.",
+    "9. 이 수치는 인수처 파일 기준이라 공식 실적과 다를 수 있다는 점은 물어볼 때만 말해."
   ].join("\n");
 }
 

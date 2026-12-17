@@ -156,6 +156,48 @@ def build_chatbot_rows(
     return change_rows, trend_rows, total_rows, month_columns
 
 
+DETAIL_HEADERS = [
+    "부문", "출고요청년월", "인수처", "거래처", "담당자명", "담당자세부", "도착국가", "도착항",
+    "품목", "세부품목", "품명", "규격", "선명/프로젝트", "수량", "수량단위", "중량(kg)",
+    "금액", "금액단위", "단가", "단가단위", "출고건수", "비고",
+]
+DETAIL_UNITS = {"domestic": ("천원", "천원/kg"), "export": ("달러", "달러/kg")}
+
+
+def build_detail_rows(datasets: dict[str, RecipientDataset], target_period: str, config: dict) -> list[list]:
+    """당해 1월~기준월 출고를 품명·규격·담당자·도착지·프로젝트 단위로 묶은 상세 행."""
+    year, month = int(target_period[:4]), int(target_period[4:])
+    rows_out: list[list] = []
+    for segment in [segment for segment in config["report_order"] if segment in datasets]:
+        dataset = datasets[segment]
+        amount_unit, price_unit = DETAIL_UNITS[config["segments"][segment]["market"]]
+        grouped: dict[tuple, list] = {}
+        for row in dataset.rows:
+            detail = row.get("detail")
+            if not detail or row["year"] != year or row["month"] > month:
+                continue
+            owner, owner_detail, country, port, item_name, spec, qty, qty_unit, project, note, customer, _ = detail
+            key = (row["period"], row["recipient_name"], customer, owner, owner_detail, country, port,
+                   row["primary"], row["secondary"], item_name, spec, project, qty_unit)
+            entry = grouped.setdefault(key, [0.0, 0.0, 0.0, 0, note])
+            entry[0] += qty
+            entry[1] += row["weight"] * 1000.0
+            entry[2] += row["amount"] * 1000.0
+            entry[3] += 1
+            if not entry[4] and note:
+                entry[4] = note
+        for key, (qty, weight_kg, amount, count, note) in grouped.items():
+            period, recipient, customer, owner, owner_detail, country, port, primary, secondary, item_name, spec, project, qty_unit = key
+            rows_out.append([
+                dataset.label, period, recipient, customer, owner, owner_detail, country, port,
+                primary, secondary, item_name, spec, project, _round(qty), qty_unit, _round(weight_kg),
+                _round(amount), amount_unit, round(amount / weight_kg, 3) if weight_kg else None, price_unit,
+                count, (note or "")[:80],
+            ])
+    rows_out.sort(key=lambda r: (r[0], r[1], r[2]))
+    return rows_out
+
+
 def order_index(label: str, datasets: dict[str, RecipientDataset], order: list[str]) -> int:
     for index, segment in enumerate(order):
         if datasets[segment].label == label:
@@ -197,6 +239,7 @@ def write_chatbot_workbook(
         ["금액 단위", "내수 백만원, 수출 천달러"],
         ["단가 단위", "내수 천원/kg, 수출 달러/kg (금액 ÷ 중량)"],
         ["상태 표시", "숫자 패턴만으로 표시한 것이며 원인을 확정하지 않음"],
+        ["출고상세", f"{year}년 1~{month}월 출고를 월·인수처·담당자·도착지·품명·규격·프로젝트별로 묶은 것. 금액은 내수 천원, 수출 달러, 중량 kg"],
         ["생성 시각", datetime.now().strftime("%Y-%m-%d %H:%M")],
     ]:
         info.append(line)
@@ -215,6 +258,11 @@ def write_chatbot_workbook(
     trend.append(["부문", "품목", "세부품목", "인수처"] + [f"{p[:4]}-{p[4:]}" for p in month_columns])
     for row in trend_rows:
         trend.append(row)
+
+    detail = workbook.create_sheet("출고상세")
+    detail.append(DETAIL_HEADERS)
+    for row in build_detail_rows(datasets, target_period, config):
+        detail.append(row)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(path)

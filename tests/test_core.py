@@ -456,6 +456,8 @@ class ChatbotExportTests(unittest.TestCase):
                 "period": period, "year": int(period[:4]), "month": int(period[4:]),
                 "amount": amount, "weight": weight, "primary": "스텐선재", "secondary": "SS GENERAL",
                 "recipient_key": name, "recipient_name": name,
+                "detail": ("유럽", "SM팀", "KR", "BUSAN", "ROPE", "34MM", 1.0, "CL", "SHI 1", "", name, "")
+                if period.startswith("2026") else None,
             }
 
         rows = [
@@ -477,3 +479,11 @@ class ChatbotExportTests(unittest.TestCase):
             self.assertEqual(trend_header[4], "2025-01")
             self.assertEqual(trend_header[-1], "2026-06")
             self.assertNotIn("2025-12", trend_header)
+            self.assertIn("출고상세", wb.sheetnames)
+            detail = list(wb["출고상세"].iter_rows(values_only=True))
+            head = detail[0]
+            june_a = [dict(zip(head, r)) for r in detail[1:] if r[1] == "202606" and r[2] == "A사"][0]
+            self.assertEqual(june_a["담당자세부"], "SM팀")
+            self.assertEqual(june_a["금액"], 5000)
+            self.assertEqual(june_a["중량(kg)"], 1000)
+            self.assertFalse(any(str(r[1]).startswith("2025") for r in detail[1:]))
