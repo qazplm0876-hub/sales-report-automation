@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>매출 거래처 챗봇</title>
+<meta name="claude:search" content="월간 매출 분석에서 나온 인수처 데이터 엑셀을 올리고, 어느 거래처 때문에 매출이 늘거나 줄었는지 채팅으로 물어보는 개인용 페이지입니다. 부문·품목·거래처별 전월 대비와 누계 증감을 Claude가 짧은 문장으로 답합니다. 매출 분석 챗봇, 거래처 증감 질의 도구.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--card:light-dark(#fff7f4,#2a201c);--ink:light-dark(#1a1817,#f3e9e4);--mute:light-dark(#6b5f5a,#b8aaa3);--teal:light-dark(#0d7680,#4fb3bc);--claret:light-dark(#990f3d,#e0607f);--line:light-dark(#efc9bf,#3d302a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin",system-ui,"Malgun Gothic",sans-serif;overflow-x:clip}
+button,select,textarea{font:inherit;color:inherit}
+button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:860px;margin:0 auto;padding:20px 16px 0;display:flex;flex-direction:column;min-height:100dvh}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between;padding-bottom:14px;border-bottom:2px solid var(--ink)}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.05;font-weight:800;margin:0}
+.sub{color:var(--mute);font-size:14px;margin:6px 0 0}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+select,.btn{min-height:44px;border:1.5px solid var(--ink);background:var(--card);border-radius:8px;padding:0 12px;cursor:pointer}
+.btn.primary{background:var(--teal);border-color:var(--teal);color:#fff;font-weight:600}
+input[type=file]{display:none}
+</style>
+<div class="wrap">
+<header>
+  <div>
+    <h1>매출 거래처 챗봇</h1>
+    <p class="sub" id="status">인수처 챗봇데이터 엑셀을 올리면 시작해요.</p>
+  </div>
+  <div class="bar">
+    <select id="month" aria-label="분석 월"></select>
+    <button class="btn" id="install" type="button" hidden>데스크톱 앱으로 설치</button>
+    <label class="btn" for="file">엑셀 올리기</label>
+    <input type="file" id="file" accept=".xlsx">
+  </div>
+</header>
+
+<style>
+#log{flex:1;padding:18px 0;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:88%;padding:12px 15px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{align-self:flex-end;background:var(--ink);color:var(--bg);border-bottom-right-radius:4px}
+.bot{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}
+.bot.err{border-color:var(--claret);color:var(--claret)}
+.empty{margin:auto 0;padding:28px 0}
+.empty h2{font-size:22px;line-height:1.2;margin:0 0 6px}
+.empty p{color:var(--mute);margin:0 0 16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:44px;padding:8px 14px;border-radius:22px;border:1.5px solid var(--teal);background:transparent;color:var(--teal);cursor:pointer;text-align:start}
+.chip:hover{background:var(--teal);color:#fff}
+</style>
+<main id="log" aria-live="polite">
+  <div class="empty" id="empty">
+    <h2>무엇이 빠졌는지, 누구 때문인지 물어보세요</h2>
+    <p>답은 3문장 이내로, 올린 데이터의 숫자로만 해요. 원인은 단정하지 않아요.</p>
+    <div class="chips" id="chips"></div>
+  </div>
+</main>
+
+<style>
+form{position:sticky;bottom:0;background:var(--bg);padding:12px 0 16px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:end}
+textarea{flex:1;resize:none;min-height:48px;max-height:160px;padding:12px 14px;border-radius:12px;border:1.5px solid var(--ink);background:var(--card);font-size:16px}
+form .btn{min-height:48px}
+.note{font-size:13px;color:var(--mute);padding:0 0 14px}
+</style>
+<form id="ask">
+  <textarea id="q" rows="1" placeholder="예: 스텐 내수 전월보다 왜 빠졌어?" aria-label="질문"></textarea>
+  <button class="btn primary" id="send" type="submit">보내기</button>
+  <button class="btn" id="reset" type="button" title="대화 새로 시작">새 대화</button>
+</form>
+<p class="note">데이터는 이 브라우저에만 저장돼요. 다른 PC에서는 엑셀을 다시 올려 주세요. 숫자는 인수처 파일 기준이라 공식 실적과 조금 다를 수 있어요.</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const CHIPS = [
+  "전월 대비 가장 많이 빠진 거래처는 어디야?",
+  "누계 기준으로 매출이 줄어든 부문과 주요 거래처 알려줘",
+  "이번 달 새로 출고된 거래처 있어?",
+  "이번 달 출고가 끊긴 큰 거래처 있어?",
+  "합섬 수출 전월 대비 변동 요약해줘",
+  "제강 내수 누계 증감 주요 원인 거래처는?"
+];
+let data = null;      // {month, info, totals, rows, trend, months}
+let history = [];     // [{role, content}]
+let busy = false;
+let sampler;
+
+/* ---------- 저장 (이 브라우저의 IndexedDB) ---------- */
+const store = (() => {
+  let dbp = null;
+  const open = () => dbp ??= new Promise((res, rej) => {
+    try {
+      const r = indexedDB.open("sales-chatbot", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("files");
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    } catch (e) { rej(e); }
+  });
+  const tx = async (mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => {
+      const t = db.transaction("files", mode), s = t.objectStore("files"), r = fn(s);
+      t.oncomplete = () => res(r?.result);
+      t.onerror = () => rej(t.error);
+    });
+  };
+  return {
+    put: (k, v) => tx("readwrite", s => s.put(v, k)).catch(() => null),
+    get: k => tx("readonly", s => s.get(k)).catch(() => null),
+    keys: () => tx("readonly", s => s.getAllKeys()).catch(() => [])
+  };
+})();
+
+/* ---------- 엑셀 읽기 ---------- */
+function parse(buf) {
+  const wb = XLSX.read(buf, { type: "array" });
+  const need = ["안내", "부문합계", "인수처증감", "인수처월별"];
+  for (const n of need) if (!wb.Sheets[n]) throw new Error(`'${n}' 시트가 없어요. 프로그램이 만든 '인수처_챗봇데이터' 파일인지 확인해 주세요.`);
+  const json = n => XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: null });
+  const info = Object.fromEntries(json("안내").map(r => [r["항목"], r["내용"]]));
+  const m = String(info["기준월"] || "").match(/(\d{4})년\s*(\d{1,2})월/);
+  if (!m) throw new Error("안내 시트에서 기준월을 찾지 못했어요.");
+  const month = m[1] + String(m[2]).padStart(2, "0");
+  const trendRaw = json("인수처월별");
+  const months = Object.keys(trendRaw[0] || {}).filter(k => /^\d{4}-\d{2}$/.test(k));
+  const trend = new Map(trendRaw.map(r => [[r["부문"], r["품목"], r["세부품목"], r["인수처"]].join("|"), months.map(k => +r[k] || 0)]));
+  return { month, info, totals: json("부문합계"), rows: json("인수처증감"), trend, months };
+}
+
+const label = m => `${m.slice(0, 4)}년 ${+m.slice(4)}월`;
+
+async function refreshMonths(select) {
+  const keys = (await store.keys() || []).filter(k => /^\d{6}$/.test(k)).sort().reverse();
+  const sel = $("month");
+  sel.replaceChildren(...keys.map(k => { const o = document.createElement("option"); o.value = k; o.textContent = label(k); return o; }));
+  if (!keys.length) { const o = document.createElement("option"); o.textContent = "자료 없음"; o.value = ""; sel.append(o); }
+  if (select) sel.value = select;
+  return keys;
+}
+
+async function loadMonth(k) {
+  const buf = await store.get(k);
+  if (!buf) return;
+  try { data = parse(buf); setReady(); } catch (e) { setStatus(e.message); }
+}
+
+function setStatus(t) { $("status").textContent = t; }
+function setReady() {
+  const segs = data.totals.map(t => t["부문"]).join(" · ");
+  setStatus(`${label(data.month)} 기준 · ${segs} · 인수처 ${data.rows.length.toLocaleString()}건`);
+  resetChat();
+}
+
+$("file").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try {
+    const buf = await f.arrayBuffer();
+    const parsed = parse(buf);
+    await store.put(parsed.month, buf);
+    data = parsed;
+    await refreshMonths(parsed.month);
+    setReady();
+  } catch (err) { setStatus(err.message || "파일을 읽지 못했어요."); }
+});
+$("month").addEventListener("change", e => e.target.value && loadMonth(e.target.value));
+
+/* ---------- 데이터 조회 도구 (Claude가 호출) ---------- */
+const r1 = v => v == null ? null : Math.round(v * 10) / 10;
+const r3 = v => v == null ? null : Math.round(v * 1000) / 1000;
+const price = (a, w) => w ? r3(a / w) : null;
+const segNames = () => data.totals.map(t => t["부문"]);
+function segRows(seg) {
+  if (!seg) return data.rows;
+  const s = String(seg).replace(/\s/g, "");
+  const hit = segNames().find(n => n.replace(/\s/g, "") === s) || segNames().find(n => n.replace(/\s/g, "").includes(s));
+  if (!hit) throw new Error(`부문 '${seg}'이 없어요. 가능한 값: ${segNames().join(", ")}`);
+  return data.rows.filter(r => r["부문"] === hit);
+}
+const FIELDS = {
+  "전월": ["전월금액", "당월금액", "전월중량(톤)", "당월중량(톤)"],
+  "누계": ["전년누계금액", "당해누계금액", "전년누계중량(톤)", "당해누계중량(톤)"]
+};
+function status(basis, before, after) {
+  if (Math.abs(before) < 1e-9 && Math.abs(after) < 1e-9) return undefined;
+  if (Math.abs(before) < 1e-9) return basis === "누계" ? "전년 실적 없음(신규)" : "전월 없음(당월 신규·재개)";
+  if (Math.abs(after) < 1e-9) return basis === "누계" ? "당해 실적 없음(중단)" : "당월 미출고";
+  return undefined;
+}
+// 부문(단위)이 다른 실적은 섞지 않도록 항상 부문을 키에 포함한다.
+function group(rows, nameFn, basis) {
+  const [pa, ca, pw, cw] = FIELDS[basis] || FIELDS["전월"];
+  const g = new Map();
+  for (const r of rows) {
+    const name = nameFn(r), k = r["부문"] + "|" + name;
+    const x = g.get(k) || { 이름: name, 부문: r["부문"], 단위: r["금액단위"], 품목: new Map(), 기준금액: 0, 당기금액: 0, 기준중량: 0, 당기중량: 0 };
+    x.기준금액 += +r[pa] || 0; x.당기금액 += +r[ca] || 0; x.기준중량 += +r[pw] || 0; x.당기중량 += +r[cw] || 0;
+    const d = (+r[ca] || 0) - (+r[pa] || 0);
+    const item = r["세부품목"] && r["세부품목"] !== r["품목"] ? `${r["품목"]}/${r["세부품목"]}` : r["품목"];
+    x.품목.set(item, (x.품목.get(item) || 0) + d);
+    g.set(k, x);
+  }
+  return [...g.values()].map(x => ({
+    이름: x.이름, 부문: x.부문, 금액단위: x.단위,
+    기준금액: r1(x.기준금액), 당기금액: r1(x.당기금액), 증감: r1(x.당기금액 - x.기준금액),
+    기준중량_톤: r1(x.기준중량), 당기중량_톤: r1(x.당기중량),
+    기준단가: price(x.기준금액, x.기준중량), 당기단가: price(x.당기금액, x.당기중량),
+    상태: status(basis, x.기준금액, x.당기금액),
+    주요품목증감: [...x.품목].filter(([, v]) => Math.abs(v) >= 0.05).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 3).map(([k, v]) => `${k} ${r1(v)}`)
+  }));
+}
+const TOOLS = [
+  {
+    name: "segment_totals",
+    description: "부문별(합섬·스텐·제강 × 내수·수출) 전월 대비와 누계 합계. 단위 포함. 먼저 전체 흐름을 볼 때 사용.",
+    inputSchema: { type: "object", properties: {} },
+    execute: () => data.totals
+  },
+  {
+    name: "item_changes",
+    description: "한 부문의 품목별 증감. basis는 '전월'(전월 대비) 또는 '누계'(전년 동기 누계 대비).",
+    inputSchema: { type: "object", properties: { segment: { type: "string" }, basis: { type: "string", enum: ["전월", "누계"] } }, required: ["segment", "basis"] },
+    execute: ({ segment, basis }) => group(segRows(segment), r => r["품목"], basis).sort((a, b) => a.증감 - b.증감)
+  },
+  {
+    name: "customer_changes",
+    description: "거래처(인수처)별 증감 상위 목록. segment를 비우면 전 부문을 부문별로 나눠 비교(단위가 다르니 금액을 부문끼리만 비교할 것). direction '감소' 또는 '증가'. item으로 품목을 좁힐 수 있음. status로 '신규'·'미출고'·'중단' 같은 상태만 고를 수 있음.",
+    inputSchema: { type: "object", properties: {
+      segment: { type: "string" }, basis: { type: "string", enum: ["전월", "누계"] },
+      direction: { type: "string", enum: ["감소", "증가"] }, item: { type: "string" },
+      status: { type: "string" }, limit: { type: "integer" } }, required: ["basis", "direction"] },
+    execute: ({ segment, basis, direction, item, status, limit }) => {
+      let rows = segRows(segment);
+      if (item) { const q = item.toUpperCase(); rows = rows.filter(r => `${r["품목"]} ${r["세부품목"]}`.toUpperCase().includes(q)); }
+      let list = group(rows, r => r["인수처"], basis);
+      if (status) list = list.filter(x => (x.상태 || "").includes(status));
+      list.sort((a, b) => direction === "증가" ? b.증감 - a.증감 : a.증감 - b.증감);
+      return list.slice(0, Math.min(limit || 6, 15));
+    }
+  },
+  {
+    name: "customer_detail",
+    description: "거래처 이름 일부로 검색해 부문별 전월·누계 수치와 전년·당해 월별 금액 추이를 돌려줌.",
+    inputSchema: { type: "object", properties: { name: { type: "string" }, segment: { type: "string" } }, required: ["name"] },
+    execute: ({ name, segment }) => {
+      const q = String(name).replace(/\s|\(주\)|㈜|주식회사/g, "").toUpperCase();
+      const rows = segRows(segment).filter(r => String(r["인수처"]).replace(/\s|\(주\)|㈜|주식회사/g, "").toUpperCase().includes(q));
+      if (!rows.length) return { 결과: "해당 이름의 거래처가 자료에 없음" };
+      const names = [...new Set(rows.map(r => r["인수처"]))];
+      if (names.length > 5) return { 결과: "후보가 많음", 후보: names.slice(0, 15) };
+      return names.map(n => {
+        const mine = rows.filter(r => r["인수처"] === n);
+        const byseg = [...new Set(mine.map(r => r["부문"]))].map(seg => {
+          const sr = mine.filter(r => r["부문"] === seg);
+          const sum = data.months.map((_, i) => r1(sr.reduce((s, r) => s + (data.trend.get([r["부문"], r["품목"], r["세부품목"], r["인수처"]].join("|"))?.[i] || 0), 0)));
+          return {
+            부문: seg, 단위: sr[0]["금액단위"],
+            전월: group(sr, () => n, "전월")[0], 누계: group(sr, () => n, "누계")[0],
+            월별금액: Object.fromEntries(data.months.map((m, i) => [m, sum[i]]))
+          };
+        });
+        return { 거래처: n, 부문별: byseg };
+      });
+    }
+  }
+];
+
+/* ---------- 대화 ---------- */
+function system() {
+  return [
+    `너는 DSR 월간 매출실적 분석 보조 챗봇이야. 기준월은 ${label(data.month)}, 전월은 ${data.info["전월"]}, 누계는 ${data.info["누계 범위"]}.`,
+    `부문: ${segNames().join(", ")}. 금액 단위는 내수 백만원, 수출 천달러, 중량은 톤, 단가는 내수 천원/kg·수출 달러/kg.`,
+    "규칙:",
+    "1. 반드시 도구로 숫자를 확인한 뒤 답해. 도구 결과에 없는 숫자는 만들지 마.",
+    "2. 답은 한국어 존댓말로 3문장 이내. 표·목록·마크다운 기호 없이 문장으로만.",
+    "3. 핵심 거래처 이름과 증감액(단위 포함, 소수 첫째 자리)을 꼭 넣어. 거래처는 많아야 3곳까지.",
+    "4. 물량 때문인지 단가 때문인지는 중량과 단가 변화로 짧게 구분해.",
+    "5. 일회성 수주·가격 인상 같은 사업상 원인은 단정하지 말고 '~로 보여요'처럼 말해.",
+    "6. 수출(천달러)과 내수(백만원) 금액은 서로 더하거나 크기를 비교하지 마. 자료에 없으면 '자료에 없어요'라고 짧게 답해. 부문을 특정하지 않은 질문은 전 부문을 보고 답해.",
+    "7. 이 수치는 인수처 파일 기준이라 공식 실적과 다를 수 있다는 점은 물어볼 때만 말해."
+  ].join("\n");
+}
+
+function bubble(cls, text) {
+  $("empty")?.remove();
+  const d = document.createElement("div");
+  d.className = "msg " + cls; d.textContent = text;
+  $("log").append(d); d.scrollIntoView({ block: "end" });
+  return d;
+}
+
+async function ask(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  if (!data) { bubble("bot err", "먼저 오른쪽 위에서 챗봇데이터 엑셀을 올려 주세요."); return; }
+  sampler ??= await window.claude?.use?.("sample");
+  if (!sampler) { bubble("bot err", "이 화면에서는 Claude에게 물어볼 수 없어요. claude.ai에서 이 페이지를 열어 주세요."); return; }
+  busy = true; $("send").disabled = true;
+  bubble("me", text);
+  history.push({ role: "user", content: text });
+  const out = bubble("bot", "확인하는 중…");
+  try {
+    const msgs = [{ role: "user", content: system() + "\n\n질문: " + history[0].content }, ...history.slice(1)];
+    const res = await sampler(msgs, {
+      tools: TOOLS, cache: false, modelTier: "default",
+      onText: ({ text }) => { if (text) { out.textContent = text; out.scrollIntoView({ block: "end" }); } }
+    });
+    out.textContent = res.text || "답을 받지 못했어요.";
+    history.push({ role: "assistant", content: out.textContent });
+  } catch (e) {
+    history.pop();
+    out.classList.add("err");
+    out.textContent = e?.code === "rate_limited" ? "요청이 많아요. 잠시 뒤 다시 물어봐 주세요."
+      : e?.code === "not_granted" ? "Claude 사용 허용이 필요해요. 허용 후 다시 보내 주세요."
+      : "답을 받지 못했어요: " + (e?.message || e);
+  } finally {
+    busy = false; $("send").disabled = false; $("q").focus();
+  }
+}
+
+function resetChat() {
+  history = [];
+  $("log").replaceChildren();
+  const box = document.createElement("div");
+  box.className = "empty"; box.id = "empty";
+  const h = document.createElement("h2"); h.textContent = "무엇이 빠졌는지, 누구 때문인지 물어보세요";
+  const p = document.createElement("p"); p.textContent = "답은 3문장 이내로, 올린 데이터의 숫자로만 해요. 원인은 단정하지 않아요.";
+  const c = document.createElement("div"); c.className = "chips";
+  for (const t of CHIPS) { const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = t; b.onclick = () => ask(t); c.append(b); }
+  box.append(h, p, c); $("log").append(box);
+}
+
+$("ask").addEventListener("submit", e => { e.preventDefault(); const t = $("q").value; $("q").value = ""; autosize(); ask(t); });
+$("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("ask").requestSubmit(); } });
+const autosize = () => { const q = $("q"); q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 160) + "px"; };
+$("q").addEventListener("input", autosize);
+$("reset").addEventListener("click", resetChat);
+
+resetChat();
+refreshMonths().then(keys => keys[0] && loadMonth(keys[0]));
+
+/* ---------- 데스크톱 앱 설치 버튼 ---------- */
+(async () => {
+  try {
+    const desktop = await window.claude?.use?.("desktop");
+    const inst = desktop?.install;
+    if (!inst || desktop.fs) return;          // 이미 데스크톱 앱 안에서 열린 경우
+    const btn = $("install");
+    const show = async () => {
+      const st = await inst.state();
+      if (st === "available") { btn.textContent = "데스크톱 앱으로 설치"; btn.hidden = false; btn.onclick = () => inst.request().then(show).catch(() => {}); }
+      else if (st === "installed" && inst.open) { btn.textContent = "데스크톱 앱에서 열기"; btn.hidden = false; btn.onclick = () => inst.open(); }
+      else btn.hidden = true;
+    };
+    await show();
+  } catch { /* 설치 기능이 없는 화면 */ }
+})();
+}
+</script>
+</body>
+</html>
